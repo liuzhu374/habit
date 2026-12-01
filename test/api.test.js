@@ -67,3 +67,43 @@ test('恢复备份：按 id 合并，复习记录去重', async () => {
   await call('POST', '/api/import', backup);
   assert.equal(store.log.length, 1);
 });
+
+test('分组：编辑时可以设置，批量放进 / 移出，重命名和解散', async () => {
+  const { store, call } = client();
+  const { items } = await call('POST', '/api/items', {
+    items: [{ title: 'Daily Derivation 1' }, { title: 'Daily Derivation 2', group: '  每日推导 ' }, { title: '别的' }],
+  });
+  const [a, b, c] = items;
+  assert.equal(a.group, '');
+  assert.equal(b.group, '每日推导');
+
+  await call('POST', '/api/groups/assign', { ids: [a.id, b.id], group: 'Daily Derivation' });
+  let list = await call('GET', '/api/items');
+  assert.deepEqual(list.groups, ['Daily Derivation']);
+
+  // 只改其他字段时，分组保持不变
+  await call('PUT', `/api/items/${a.id}`, { title: 'Daily Derivation 01' });
+  assert.equal(store.find(a.id).group, 'Daily Derivation');
+
+  await call('POST', '/api/groups/rename', { from: 'Daily Derivation', to: 'DD' });
+  assert.deepEqual([a, b, c].map((i) => store.find(i.id).group), ['DD', 'DD', '']);
+
+  await call('POST', '/api/groups/assign', { ids: [b.id], group: '' });
+  assert.equal(store.find(b.id).group, '');
+
+  await call('POST', '/api/groups/rename', { from: 'DD', to: '' });
+  list = await call('GET', '/api/items');
+  assert.deepEqual(list.groups, []);
+  assert.equal(list.items.length, 3, '解散分组不会删除卡片');
+
+  await assert.rejects(call('POST', '/api/groups/rename', { from: '不存在', to: 'x' }), (e) => e.status === 404);
+  await assert.rejects(call('POST', '/api/groups/assign', { ids: [], group: 'x' }), (e) => e.status === 400);
+});
+
+test('资料库排序方式会保存，非法值被忽略', async () => {
+  const { store, call } = client();
+  assert.equal(store.settings.librarySort, 'review');
+  await call('PUT', '/api/settings', { librarySort: 'alpha' });
+  await call('PUT', '/api/settings', { librarySort: 'random' });
+  assert.equal(store.settings.librarySort, 'alpha');
+});

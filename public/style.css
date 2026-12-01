@@ -283,6 +283,71 @@ body.mac-app .rich, body.mac-app input, body.mac-app textarea { -webkit-user-sel
 .due-label.new { color: var(--sky); }
 .list-empty { text-align: center; color: var(--muted); padding: 40px 0; }
 
+/* 排序切换 & 选择 */
+.toolbar { display: flex; align-items: center; gap: 10px 12px; flex-wrap: wrap; }
+.toolbar:empty { display: none; }
+.tool-right { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.seg { display: inline-flex; padding: 3px; border-radius: 999px; background: var(--card); box-shadow: var(--shadow); }
+.seg button { border: 0; background: none; padding: 4px 12px; border-radius: 999px; font-size: 13px; color: var(--muted); transition: .2s; }
+.seg button.on { background: var(--ink); color: var(--bg); }
+.btn.small { padding: 6px 14px; font-size: 13px; }
+
+/* 分组：折叠时像一叠卡片，展开后组内卡片缩进显示 */
+.group-head { gap: 10px; padding: 0 10px 0 18px; }
+.group-head:hover { transform: none; }
+.group:not(.open) .group-head { box-shadow: 0 5px 0 -2px var(--card), 0 5px 0 -1px var(--line), var(--shadow); }
+.group-toggle {
+  flex: 1; min-width: 0;
+  display: flex; align-items: center; gap: 10px;
+  background: none; border: 0; padding: 14px 0; text-align: left;
+}
+.caret {
+  flex: none; width: 0; height: 0;
+  border-left: 6px solid var(--muted); border-top: 5px solid transparent; border-bottom: 5px solid transparent;
+  transition: transform .2s;
+}
+.group.open .caret { transform: rotate(90deg); }
+.group-name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-count { flex: none; font-size: 13px; color: var(--muted); }
+.group-head .row-side { gap: 4px; }
+.group-head .row-side .chip { margin-right: 6px; }
+.icon-btn {
+  width: 32px; height: 32px; flex: none;
+  display: grid; place-items: center;
+  border: 0; border-radius: 50%; background: none;
+  color: var(--muted); font-size: 16px; line-height: 1;
+}
+.icon-btn:hover { background: var(--field); color: var(--ink); }
+.group-items { margin: 8px 0 4px 14px; padding-left: 12px; border-left: 2px solid var(--line); animation: fade .25s ease; }
+
+.check {
+  flex: none; width: 20px; height: 20px; padding: 0;
+  display: grid; place-items: center;
+  border-radius: 50%; border: 2px solid var(--muted); background: var(--field);
+  opacity: .7;
+}
+.check.on, .check.some { border-color: var(--coral); opacity: 1; }
+.check.on { background: var(--coral); }
+.check.on::after { content: "✓"; color: #fff; font-size: 12px; font-weight: 700; line-height: 1; }
+.check.some::after { content: ""; width: 8px; height: 2px; border-radius: 2px; background: var(--coral); }
+.row.picked { box-shadow: inset 0 0 0 2px var(--coral), var(--shadow); }
+.library.selecting .row:not(.group-head):hover { transform: none; }
+.library.selecting { padding-bottom: 72px; }
+
+.select-bar {
+  position: fixed; left: 12px; right: 12px; bottom: 20px; z-index: 60;
+  max-width: 640px; margin: 0 auto;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px;
+  padding: 10px 14px 10px 20px;
+  border-radius: 22px;
+  background: var(--card);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 18%);
+  font-size: 14px;
+  animation: fade .25s ease;
+}
+.select-bar[hidden] { display: none; }
+.select-bar .spacer { flex: 1; }
+
 .drop-hint {
   position: fixed; inset: 12px;
   border: 2.5px dashed var(--coral);
@@ -325,7 +390,8 @@ input.text, textarea.text, .setting input {
 input.text:focus, textarea.text:focus, .setting input:focus { border-color: var(--coral); }
 input.title-input { font-size: 20px; font-weight: 600; }
 .setting input { width: 84px; flex: none; text-align: center; }
-.two { display: grid; grid-template-columns: 1fr 2fr; gap: 16px; }
+.three { display: grid; grid-template-columns: 1fr 1fr 2fr; gap: 16px; }
+.two-even { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 
 .split { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: stretch; }
 .split textarea { min-height: 420px; resize: vertical; font: 14.5px/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
@@ -415,6 +481,8 @@ dialog ul { max-height: 220px; overflow: auto; padding-left: 20px; color: var(--
 
 @media (max-width: 820px) {
   .split { grid-template-columns: 1fr; }
+  .three { grid-template-columns: 1fr 1fr; }
+  .three > :last-child { grid-column: 1 / -1; }
   .split textarea, .split .preview { min-height: 240px; }
 }
 
@@ -425,6 +493,6 @@ dialog ul { max-height: 220px; overflow: auto; padding-left: 20px; color: var(--
   .review .title { font-size: 23px; }
   .hello h1 { font-size: 24px; }
   .rate-btns { gap: 8px; }
-  .two { grid-template-columns: 1fr; }
+  .three, .two-even { grid-template-columns: 1fr; }
   .meter { display: none; }
 }

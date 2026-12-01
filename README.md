@@ -11,6 +11,8 @@ Habit uses a **spaced-repetition schedule** to pick the one card you most need t
 - **Math-friendly**: titles, hints, and answers all support LaTeX, answers also support Markdown, and the editor shows a live preview
 - **Images in titles**: good for "what function is this graph?" cards; paste a screenshot straight into the title field
 - **Any material**: type text, paste screenshots, attach PDFs, or bulk-import `.md` files
+- **Groups**: bundle related cards (say, *Daily Derivation 1–12*) into a collapsible group: tap *Select* in the library, tick the cards, and choose *Add to group*
+- **Sort A→Z**: switch the library between review order and alphabetical order (natural numbering, Chinese titles by pinyin)
 - **Fully local**: your data stays on your device, with no account and no network access
 - **Light and dark mode**, switched automatically with your system
 - **Runs on macOS, Windows, and Android**

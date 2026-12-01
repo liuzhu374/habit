@@ -1,5 +1,6 @@
 import { renderRich, renderInline, plainInline, enhance } from './render.js';
 import { SAMPLES } from './samples.js';
+import { buildList } from './listing.js';
 
 // 安卓版没有内置服务器：数据读写由 native.js 在本地完成；Mac 版走 HTTP
 const native = window.Capacitor?.isNativePlatform?.() ? await import('./native.js').then((m) => m.init()) : null;
@@ -320,27 +321,52 @@ function renderEmpty(v, stats) {
 
 // ---------- 资料库 ----------
 
-const lib = { query: '', subject: '' };
-const ORDER = { due: 0, scheduled: 1, new: 2 };
-
-function sortItems(items) {
-  return items.sort((a, b) =>
-    a.paused - b.paused
-    || ORDER[a.meta.state] - ORDER[b.meta.state]
-    || (a.meta.state === 'due' ? a.meta.mastery - b.meta.mastery
-      : a.meta.state === 'scheduled' ? a.srs.due - b.srs.due
-      : a.createdAt - b.createdAt));
-}
+const lib = {
+  query: '',
+  subject: '',
+  subjects: [],
+  groups: [],
+  open: new Set(), // 展开着的分组；只记在内存里，重新打开 App 时全部折叠
+  shut: new Set(), // 搜索 / 筛选时分组会自动展开，这里记下被手动收起的
+  selecting: false,
+  selected: new Set(),
+  newInGroup: '', // 在分组里点“＋”新建时，新卡片默认放进这个分组
+};
 
 function itemRow(i) {
   const m = i.meta.mastery;
   const meter = m === null ? '<span class="meter"></span>'
     : `<span class="meter" title="当前记忆度 ${m}%"><i class="${m < 60 ? 'bad' : m < 85 ? 'low' : ''}" style="width:${m}%"></i></span>`;
   const cls = i.paused ? '' : i.meta.state === 'due' ? 'hot' : i.meta.state === 'new' ? 'new' : '';
-  return `<li><a class="row ${i.paused ? 'paused' : ''}" href="#/edit/${i.id}">
+  const picked = lib.selecting && lib.selected.has(i.id);
+  return `<li><a class="row ${i.paused ? 'paused' : ''} ${picked ? 'picked' : ''}" href="#/edit/${i.id}" data-id="${i.id}">
+    ${lib.selecting ? `<span class="check ${picked ? 'on' : ''}" aria-hidden="true"></span>` : ''}
     <div class="row-main"><span class="row-title">${renderInline(i.title)}</span>${subjectChip(i.subject)}</div>
     <div class="row-side">${meter}<span class="due-label ${cls}">${i.meta.dueLabel}</span></div>
   </a></li>`;
+}
+
+function groupRow(g, open) {
+  const name = esc(g.name);
+  const due = g.items.filter((i) => !i.paused && i.meta.state === 'due').length;
+  const picked = g.items.filter((i) => lib.selected.has(i.id)).length;
+  const check = picked === g.items.length ? 'on' : picked ? 'some' : '';
+  return `<li class="group ${open ? 'open' : ''}">
+    <div class="row group-head">
+      ${lib.selecting ? `<button class="check ${check}" data-act="pick-group" data-group="${name}" aria-label="选中整组"></button>` : ''}
+      <button class="group-toggle" data-act="toggle-group" data-group="${name}" aria-expanded="${open}">
+        <span class="caret" aria-hidden="true"></span>
+        <span class="group-name">${name}</span>
+        <span class="group-count">${g.items.length} 条</span>
+      </button>
+      <div class="row-side">
+        ${due ? `<span class="chip c-coral">${due} 待复习</span>` : ''}
+        ${lib.selecting ? '' : `<a class="icon-btn" href="#/edit/new" data-act="new-in-group" data-group="${name}" title="在这个分组里新建">＋</a>
+          <button class="icon-btn" data-act="edit-group" data-group="${name}" title="重命名或解散分组">⋯</button>`}
+      </div>
+    </div>
+    ${open ? `<ul class="list group-items">${g.items.map(itemRow).join('')}</ul>` : ''}
+  </li>`;
 }
 
 function settingsPanel(s, dataDir) {
@@ -365,7 +391,11 @@ async function showLibrary(v) {
   setNav('library');
   const data = await api('/api/items');
   if (v !== viewId) return;
-  const items = sortItems(data.items);
+  const { items, settings } = data;
+  lib.subjects = data.subjects;
+  lib.groups = data.groups;
+  lib.selecting = false;
+  lib.selected.clear();
   main.innerHTML = `<div class="library">
     <section class="lib-head">
       <h1>资料库<span class="count">${items.length} 条</span></h1>
@@ -375,38 +405,121 @@ async function showLibrary(v) {
       </div>
     </section>
     <div class="filters">
-      <input class="search" type="search" placeholder="搜索标题、科目或内容…" value="${esc(lib.query)}">
-      ${data.subjects.length > 1 ? `<div class="chips">
-        <button class="chip" data-subject="">全部</button>
-        ${data.subjects.map((s) => `<button class="chip c-${subjectColor(s)}" data-subject="${esc(s)}">${esc(s)}</button>`).join('')}
-      </div>` : ''}
+      <input class="search" type="search" placeholder="搜索标题、科目、分组或内容…" value="${esc(lib.query)}">
+      <div class="toolbar">
+        ${data.subjects.length > 1 ? `<div class="chips">
+          <button class="chip" data-subject="">全部</button>
+          ${data.subjects.map((s) => `<button class="chip c-${subjectColor(s)}" data-subject="${esc(s)}">${esc(s)}</button>`).join('')}
+        </div>` : ''}
+        ${items.length ? `<div class="tool-right">
+          <div class="seg" role="group" aria-label="排序方式">
+            <button data-sort="review" title="最该复习的排在最前">复习顺序</button>
+            <button data-sort="alpha" title="按标题首字母排序">A→Z</button>
+          </div>
+          <button class="btn ghost small" data-act="select">选择</button>
+        </div>` : ''}
+      </div>
     </div>
     <ul class="list"></ul>
-    ${settingsPanel(data.settings, data.dataDir)}
+    ${settingsPanel(settings, data.dataDir)}
+    <div class="select-bar" hidden>
+      <span>已选 <b class="n">0</b> 条</span>
+      <button class="link" data-act="select-all">全选</button>
+      <span class="spacer"></span>
+      <button class="btn ghost small" data-act="ungroup">移出分组</button>
+      <button class="btn primary small" data-act="to-group">放进分组…</button>
+      <button class="link" data-act="select-done">完成</button>
+    </div>
     <div class="drop-hint">松手即可导入 ✨</div>
   </div>`;
 
   if (!data.subjects.includes(lib.subject)) lib.subject = '';
+  const root = main.querySelector('.library');
   const listEl = main.querySelector('.list');
+  const bar = main.querySelector('.select-bar');
+  let shown = [];
+  let filtering = false;
+  const isOpen = (name) => (filtering ? !lib.shut.has(name) : lib.open.has(name));
+
   const draw = () => {
     const q = lib.query.trim().toLowerCase();
-    const shown = items.filter((i) => (!lib.subject || i.subject === lib.subject)
-      && (!q || `${i.title}\n${i.subject}\n${i.prompt}\n${i.content}`.toLowerCase().includes(q)));
+    filtering = Boolean(q || lib.subject);
+    shown = items.filter((i) => (!lib.subject || i.subject === lib.subject)
+      && (!q || `${i.title}\n${i.subject}\n${i.group || ''}\n${i.prompt}\n${i.content}`.toLowerCase().includes(q)));
     for (const c of main.querySelectorAll('[data-subject]')) c.classList.toggle('on', c.dataset.subject === lib.subject);
-    listEl.innerHTML = shown.map(itemRow).join('')
+    for (const b of main.querySelectorAll('[data-sort]')) b.classList.toggle('on', b.dataset.sort === settings.librarySort);
+    listEl.innerHTML = buildList(shown, settings.librarySort)
+      .map((e) => (e.type === 'group' ? groupRow(e, isOpen(e.name)) : itemRow(e.item))).join('')
       || `<li class="list-empty">${items.length ? '没有找到匹配的内容' : '还是空的——点“新建”，或者把 .md / 图片 / PDF 拖进窗口'}</li>`;
+    root.classList.toggle('selecting', lib.selecting);
+    bar.hidden = !lib.selecting;
+    bar.querySelector('.n').textContent = lib.selected.size;
+    bar.querySelector('[data-act="select-all"]').textContent = shown.length && shown.every((i) => lib.selected.has(i.id)) ? '全不选' : '全选';
+    for (const b of bar.querySelectorAll('.btn')) b.disabled = !lib.selected.size;
   };
   draw();
 
-  main.querySelector('.search').addEventListener('input', (e) => { lib.query = e.target.value; draw(); });
-  main.querySelector('.library').addEventListener('click', (e) => {
-    const t = e.target.closest('[data-subject], [data-act]');
+  const setSelecting = (on) => {
+    lib.selecting = on;
+    lib.selected.clear();
+    draw();
+  };
+  const toggleAll = (list) => {
+    const all = list.every((i) => lib.selected.has(i.id));
+    for (const i of list) all ? lib.selected.delete(i.id) : lib.selected.add(i.id);
+    draw();
+  };
+  const groupMembers = (name) => shown.filter((i) => i.group === name);
+  const regroup = async (ids, group) => {
+    await api('/api/groups/assign', { method: 'POST', body: { ids, group } });
+    toast(group ? `已放进「${group}」` : `已移出分组`);
+    if (v === viewId) showLibrary(v);
+  };
+
+  main.querySelector('.search').addEventListener('input', (e) => {
+    lib.query = e.target.value;
+    lib.shut.clear();
+    draw();
+  });
+  root.addEventListener('click', async (e) => {
+    // 选择模式下点卡片 = 勾选，而不是打开
+    const row = lib.selecting && e.target.closest('[data-id]');
+    if (row) {
+      e.preventDefault();
+      lib.selected.has(row.dataset.id) ? lib.selected.delete(row.dataset.id) : lib.selected.add(row.dataset.id);
+      return draw();
+    }
+    const t = e.target.closest('[data-subject], [data-sort], [data-act]');
     if (!t) return;
-    if (t.dataset.subject !== undefined) { lib.subject = t.dataset.subject; draw(); }
-    else if (t.dataset.act === 'import') chooseFiles('.md,.markdown,.txt,.png,.jpg,.jpeg,.gif,.webp,.pdf', (files) => importFiles(v, files));
-    else if (t.dataset.act === 'restore') chooseFiles('.json', (files) => importFiles(v, files));
-    else if (t.dataset.act === 'open-data') api('/api/open-data', { method: 'POST' }).catch((err) => toast(err.message));
-    else if (t.dataset.act === 'export') native.exportBackup().catch((err) => toast(err.message));
+    const { act, group } = t.dataset;
+    try {
+      if (t.dataset.subject !== undefined) { lib.subject = t.dataset.subject; lib.shut.clear(); draw(); }
+      else if (t.dataset.sort) {
+        settings.librarySort = t.dataset.sort;
+        draw();
+        await api('/api/settings', { method: 'PUT', body: { librarySort: settings.librarySort } });
+      }
+      else if (act === 'toggle-group') {
+        const set = filtering ? lib.shut : lib.open;
+        set.has(group) ? set.delete(group) : set.add(group);
+        draw();
+      }
+      else if (act === 'pick-group') toggleAll(groupMembers(group));
+      else if (act === 'new-in-group') lib.newInGroup = group;
+      else if (act === 'edit-group') await editGroup(v, group);
+      else if (act === 'select') setSelecting(true);
+      else if (act === 'select-done') setSelecting(false);
+      else if (act === 'select-all') toggleAll(shown);
+      else if (act === 'ungroup') await regroup([...lib.selected], '');
+      else if (act === 'to-group') {
+        const name = await askGroup(lib.selected.size);
+        if (name) await regroup([...lib.selected], name);
+      }
+      else if (act === 'import') chooseFiles('.md,.markdown,.txt,.png,.jpg,.jpeg,.gif,.webp,.pdf', (files) => importFiles(v, files));
+      else if (act === 'restore') chooseFiles('.json', (files) => importFiles(v, files));
+      else if (act === 'open-data') await api('/api/open-data', { method: 'POST' });
+      else if (act === 'export') await native.exportBackup();
+    } catch (err) { toast(err.message); }
   });
   main.querySelector('.settings').addEventListener('change', async (e) => {
     const { name, value } = e.target;
@@ -417,7 +530,66 @@ async function showLibrary(v) {
       toast('设置已保存');
     } catch (err) { toast(err.message); }
   });
+  keyHandler = (e) => { if (e.key === 'Escape' && lib.selecting) setSelecting(false); };
   dropHandler = (files) => importFiles(v, files);
+}
+
+// ---------- 弹窗 ----------
+
+/**
+ * 打开一个表单弹窗。唯一的提交按钮是主操作（回车即触发）；
+ * 其他按钮写成 data-close="动作名"。返回 { action, form }，取消或按 Esc 时返回 null。
+ */
+function ask(html) {
+  dialog.innerHTML = `<form method="dialog">${html}</form>`;
+  dialog.returnValue = '';
+  const form = dialog.querySelector('form');
+  form.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-close]');
+    if (b) dialog.close(b.dataset.close);
+  });
+  dialog.showModal();
+  return new Promise((resolve) => {
+    dialog.addEventListener('close', () => {
+      const action = dialog.returnValue;
+      resolve(action && action !== 'cancel' ? { action, form } : null);
+    }, { once: true });
+  });
+}
+
+const options = (id, values) => `<datalist id="${id}">${values.map((s) => `<option value="${esc(s)}">`).join('')}</datalist>`;
+
+async function askGroup(count) {
+  const res = await ask(`<h2>把 ${count} 条放进分组</h2>
+    <label class="field"><span>分组名称 <small>· 输入新名字就会新建一个分组</small></span>
+      <input class="text" name="group" list="group-options" placeholder="例如：Daily Derivation" maxlength="80" required autofocus></label>
+    ${options('group-options', lib.groups)}
+    <div class="actions" style="justify-content:flex-end">
+      <button type="button" class="btn ghost" data-close="cancel">取消</button>
+      <button class="btn primary" value="ok">放进去</button>
+    </div>`);
+  return res?.form.group.value.trim() || null;
+}
+
+async function editGroup(v, name) {
+  const res = await ask(`<h2>分组</h2>
+    <label class="field"><span>名称 <small>· 改成另一个分组的名字，两个分组会合并</small></span>
+      <input class="text" name="group" value="${esc(name)}" maxlength="80" required autofocus></label>
+    <p class="muted" style="font-size:14px;margin:0">解散分组后，里面的卡片都会保留，只是不再放在一起。</p>
+    <div class="actions" style="justify-content:space-between">
+      <button type="button" class="btn danger" data-close="dissolve">解散分组</button>
+      <span style="display:flex;gap:8px">
+        <button type="button" class="btn ghost" data-close="cancel">取消</button>
+        <button class="btn primary" value="ok">保存</button>
+      </span>
+    </div>`);
+  if (!res) return;
+  const to = res.action === 'dissolve' ? '' : res.form.group.value.trim();
+  if (to === name) return;
+  await api('/api/groups/rename', { method: 'POST', body: { from: name, to } });
+  if (lib.open.delete(name) && to) lib.open.add(to);
+  toast(to ? `已改名为「${to}」` : '分组已解散，卡片都还在');
+  if (v === viewId) showLibrary(v);
 }
 
 function chooseFiles(accept, onPick) {
@@ -457,10 +629,10 @@ async function importFiles(v, files) {
       else if (v === viewId) showLibrary(v);
       return;
     }
-    const subject = await askImportSubject(drafts);
-    if (subject === null) return;
+    const target = await askImportTarget(drafts);
+    if (!target) return;
     for (const d of drafts) if (d.file) d.content = embedMarkdown(await upload(d.file));
-    await api('/api/items', { method: 'POST', body: { items: drafts.map((d) => ({ title: d.title, subject, content: d.content })) } });
+    await api('/api/items', { method: 'POST', body: { items: drafts.map((d) => ({ title: d.title, ...target, content: d.content })) } });
     toast(`导入了 ${drafts.length} 条 🎉`);
     if (v === viewId) showLibrary(v);
   } catch (err) {
@@ -468,25 +640,21 @@ async function importFiles(v, files) {
   }
 }
 
-function askImportSubject(drafts) {
-  const subjects = [...main.querySelectorAll('[data-subject]')].map((c) => c.dataset.subject).filter(Boolean);
-  dialog.innerHTML = `<form method="dialog">
-    <h2>导入 ${drafts.length} 条内容</h2>
+async function askImportTarget(drafts) {
+  const res = await ask(`<h2>导入 ${drafts.length} 条内容</h2>
     <ul>${drafts.slice(0, 100).map((d) => `<li>${esc(d.title)}</li>`).join('')}</ul>
-    <label class="field"><span>归到哪个科目？<small> · 可留空</small></span>
-      <input class="text" name="subject" list="import-subjects" placeholder="例如：概率论" value="${esc(lib.subject)}"></label>
-    <datalist id="import-subjects">${subjects.map((s) => `<option value="${esc(s)}">`).join('')}</datalist>
-    <div class="actions" style="justify-content:flex-end">
-      <button class="btn ghost" value="cancel">取消</button>
-      <button class="btn primary" value="ok">导入</button>
+    <div class="two-even">
+      <label class="field"><span>科目 <small>· 可留空</small></span>
+        <input class="text" name="subject" list="import-subjects" placeholder="例如：概率论" value="${esc(lib.subject)}"></label>
+      <label class="field"><span>分组 <small>· 可留空</small></span>
+        <input class="text" name="group" list="import-groups" placeholder="例如：Daily Derivation" maxlength="80"></label>
     </div>
-  </form>`;
-  dialog.showModal();
-  return new Promise((resolve) => {
-    dialog.addEventListener('close', () => {
-      resolve(dialog.returnValue === 'ok' ? dialog.querySelector('[name=subject]').value.trim() : null);
-    }, { once: true });
-  });
+    ${options('import-subjects', lib.subjects)}${options('import-groups', lib.groups)}
+    <div class="actions" style="justify-content:flex-end">
+      <button type="button" class="btn ghost" data-close="cancel">取消</button>
+      <button class="btn primary" value="ok">导入</button>
+    </div>`);
+  return res && { subject: res.form.subject.value.trim(), group: res.form.group.value.trim() };
 }
 
 // ---------- 编辑 ----------
@@ -496,7 +664,11 @@ async function showEditor(v, id) {
   document.body.classList.add('wide');
   const data = await api('/api/items');
   if (v !== viewId) return;
-  const item = id ? data.items.find((i) => i.id === id) : { title: '', subject: lib.subject, prompt: '', content: '', paused: false };
+  const group = id ? '' : lib.newInGroup;
+  lib.newInGroup = '';
+  // 在分组里新建时，科目默认和组里其他卡片一样
+  const subject = lib.subject || (group && data.items.find((i) => i.group === group)?.subject) || '';
+  const item = id ? data.items.find((i) => i.id === id) : { title: '', subject, group, prompt: '', content: '', paused: false };
   if (!item) {
     main.innerHTML = '<article class="card empty"><div class="emoji">🔍</div><h2>找不到这条内容</h2><div class="actions"><a class="btn ghost" href="#/library">回资料库</a></div></article>';
     return;
@@ -517,13 +689,15 @@ async function showEditor(v, id) {
           <span>也可以把截图粘贴或拖到标题框里</span>
         </div>
       </div>
-      <div class="two">
+      <div class="three">
         <label class="field"><span>科目</span>
           <input class="text" name="subject" list="subject-list" placeholder="例如：概率论" value="${esc(item.subject)}"></label>
+        <label class="field"><span>分组 <small>· 可选</small></span>
+          <input class="text" name="group" list="group-list" placeholder="例如：Daily Derivation" maxlength="80" value="${esc(item.group)}"></label>
         <label class="field"><span>回想提示 <small>· 可选，翻开之前显示</small></span>
           <input class="text" name="prompt" placeholder="例如：写出密度函数、期望和方差" value="${esc(item.prompt)}"></label>
       </div>
-      <datalist id="subject-list">${data.subjects.map((s) => `<option value="${esc(s)}">`).join('')}</datalist>
+      ${options('subject-list', data.subjects)}${options('group-list', data.groups)}
       <div class="field">
         <span>内容 <small>· 支持 Markdown 和 LaTeX：行内 $x^2$，独立公式 $$\\int_0^1 f(x)\\,dx$$</small></span>
         <div class="split">
@@ -616,7 +790,7 @@ async function showEditor(v, id) {
   dropHandler = (files, e) => (e?.target?.closest?.('[name=title]') ? insertTitleImages(files) : insertFiles(files));
 
   const save = async () => {
-    const body = { title: form.title.value, subject: form.subject.value, prompt: form.prompt.value, content: textarea.value };
+    const body = { title: form.title.value, subject: form.subject.value, group: form.group.value, prompt: form.prompt.value, content: textarea.value };
     if (!body.title.trim()) { form.title.focus(); return toast('先给它起个标题吧'); }
     try {
       if (id) await api(`/api/items/${id}`, { method: 'PUT', body });
