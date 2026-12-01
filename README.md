@@ -19,7 +19,7 @@ Habit uses a **spaced-repetition schedule** to pick the one card you most need t
 
 ## Install
 
-All builds are on the [Releases](https://github.com/liuzhu374/habit/releases/latest) page.
+All builds are on the [Releases](https://github.com/liuzhu374/habit/releases) page. Not every release includes every platform: if the newest one has no Windows or Android file, use the most recent release that does.
 
 ### Windows
 
